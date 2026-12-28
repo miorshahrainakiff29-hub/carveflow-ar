@@ -21,11 +21,12 @@ export const MOTIFS = [
     ms: "Diilhamkan daripada figura menyerupai manusia pada tekstil tradisional Pua Kumbu kaum Iban, motif ini memperkenalkan tradisi seni dan kepercayaan budaya masyarakat Iban." },
 ];
 
+// talk and rest are [width, height] of the two poses: img/char_<id>_talk.svg while the text is typed, char_<id>_rest.svg after.
 export const MASCOTS = {
-  leper: { name: 'Leper', tool: 'Pahat Leper', ratio: 2.5568 },
-  kutek: { name: 'Kutek', tool: 'Pahat Kuku Cetek', ratio: 1.4167 },
-  kuyu: { name: 'Kuyu', tool: 'Tukul Kayu', ratio: 1.1969 },
-  wati: { name: 'Wati', tool: 'Pisau Wali', ratio: 1.5536 },
-  aslah: { name: 'Aslah', tool: 'Batu Asah', ratio: 0.6551 },
-  kulam: { name: 'Kulam', tool: 'Pahat Kuku Dalam', ratio: 2.2819 },
+  leper: { name: 'Leper', tool: 'Pahat Leper', talk: [39.5, 104.0], rest: [39.0, 101.9] },
+  kutek: { name: 'Kutek', tool: 'Pahat Kuku Cetek', talk: [53.5, 103.0], rest: [49.1, 104.6] },
+  kuyu: { name: 'Kuyu', tool: 'Tukul Kayu', talk: [81.5, 100.6], rest: [80.7, 95.7] },
+  wati: { name: 'Wati', tool: 'Pisau Wali', talk: [42.8, 101.2], rest: [40.6, 101.0] },
+  aslah: { name: 'Aslah', tool: 'Batu Asah', talk: [96.8, 62.9], rest: [95.0, 56.8] },
+  kulam: { name: 'Kulam', tool: 'Pahat Kuku Dalam', talk: [50.6, 105.0], rest: [45.1, 102.0] },
 };

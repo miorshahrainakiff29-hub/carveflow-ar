@@ -20,7 +20,7 @@ const T = {
     unsupported: 'Aplikasi ini tak boleh buka kamera. Buka laman ini di Safari atau Chrome.',
     failed: 'Paparan kamera gagal dimulakan. Muat semula laman ini dan cuba lagi.' },
 };
-let lang = 'en', problem = '', current = -1, tracking = false, scenes = [], camera = null, running = false;
+let lang = 'en', problem = '', current = -1, active = -1, tracking = false, scenes = [], camera = null, running = false;
 const seen = new Set();
 const t = (k, ...a) => (typeof T[lang][k] === 'function' ? T[lang][k](...a) : T[lang][k]);
 
@@ -42,24 +42,64 @@ function fillBubble() {
   b.querySelector('.hi').textContent = t('hi', MASCOTS[m.mascot].name);
   b.querySelector('h2').textContent = m.motif;
   b.querySelector('.state').textContent = m.state;
-  b.querySelector('.desc').textContent = m[lang];
+  b.querySelector('.full').textContent = m[lang];
+  showTyped();
+}
+/* Typewriter. The untyped rest keeps its space, so the bubble never changes size while it fills. */
+const SPEED = 38; // characters per second
+let typed = 0, typer = 0;
+function showTyped() {
+  const text = MOTIFS[current][lang], d = $('bubble').querySelector('.typing');
+  d.children[0].textContent = text.slice(0, typed);
+  d.children[2].textContent = text.slice(typed);
+  d.classList.toggle('done', typed >= text.length);
+  setPose(typed >= text.length ? 'rest' : 'talk');
+}
+function finishTyping() { clearTimeout(typer); typed = Infinity; if (current >= 0) showTyped(); }
+function startTyping() {
+  clearTimeout(typer); typed = 0;
+  if (calm) return finishTyping();
+  const step = () => {
+    const text = MOTIFS[current][lang], c = text[typed++];
+    if (typed >= text.length) return finishTyping();
+    showTyped();
+    typer = setTimeout(step, (/[.,]/.test(c) ? 7 : 1) * 1000 / SPEED);
+  };
+  typer = setTimeout(step, 550); // let the mascot land first
+}
+/* The mascot talks while the text is typed, then rests. */
+let pose = 'talk';
+const picture = (id, p) => `img/char_${id}_${p}.svg`;
+function setPose(p) {
+  pose = p;
+  scenes.forEach((s) => s.mascot.show(p));
+  if (!$('docked').hidden) dockMascot();
 }
 function openBubble(i) {
   const b = $('bubble');
   if (i !== current || b.hidden) { b.classList.remove('pop'); void b.offsetWidth; b.classList.add('pop'); }
-  current = i; b.hidden = false; seen.add(MOTIFS[i].id); paint();
+  const fresh = i !== current || b.hidden;
+  current = i; if (fresh) typed = 0;
+  b.hidden = false; seen.add(MOTIFS[i].id); paint(); if (fresh) startTyping();
   $('hint').hidden = true; $('frame').hidden = true;
 }
 function closeBubble() {
-  current = -1; $('bubble').hidden = true; $('docked').hidden = true;
+  clearTimeout(typer); current = -1; $('bubble').hidden = true; $('docked').hidden = true;
   if (running) { $('hint').hidden = false; $('frame').hidden = false; }
 }
 /* Keep the story readable when the hand moves away from the motif: park both at the bottom. */
 function dock() {
-  const d = $('docked'), m = MOTIFS[current], { ratio } = MASCOTS[m.mascot];
-  const h = Math.min(170, innerWidth * 0.36 * ratio), w = h / ratio, top = innerHeight - $('bubble').offsetHeight - 16;
-  d.src = `img/char_${m.mascot}.svg`; d.style.height = h + 'px'; d.style.top = top - h - 6 + 'px'; d.hidden = false;
-  placeBubble(innerWidth - 28 - w / 2, top - 14);
+  $('docked').hidden = false;
+  const w = dockMascot();
+  placeBubble(innerWidth - 28 - w / 2, innerHeight - $('bubble').offsetHeight - 30);
+}
+function dockMascot() {
+  const d = $('docked'), id = MOTIFS[current].mascot, { talk, [pose]: now } = MASCOTS[id];
+  const scale = Math.min(170 / talk[1], (innerWidth * 0.36) / talk[0]), h = now[1] * scale;
+  const src = picture(id, pose); if (d.getAttribute('src') !== src) d.src = src;
+  d.style.height = h + 'px'; d.style.top = innerHeight - $('bubble').offsetHeight - 22 - h + 'px';
+  d.style.right = 28 + ((talk[0] - now[0]) * scale) / 2 + 'px';
+  return talk[0] * scale;
 }
 /* The mascot stands on its bubble: (x, y) is where its feet are on the screen. */
 function placeBubble(x, y) {
@@ -91,16 +131,19 @@ function buildMotif(id) {
   return { g, body, shadow };
 }
 function buildMascot(id, maxAniso) {
-  const { ratio } = MASCOTS[id], h = ratio < 1 ? 0.3 : ratio < 1.3 ? 0.44 : 0.54, w = h / ratio, g = new THREE.Group();
-  const c = document.createElement('canvas'); c.height = ratio < 1 ? 512 : 1024; c.width = Math.round(c.height / ratio);
-  const tex = new THREE.CanvasTexture(c); tex.anisotropy = maxAniso;
-  const im = new Image(); im.onload = () => { c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); tex.needsUpdate = true; };
-  im.src = `img/char_${id}.svg`;
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true, toneMapped: false, depthTest: false }));
-  mesh.position.y = h / 2; mesh.renderOrder = 5; g.add(mesh);
+  const { talk, rest } = MASCOTS[id], ratio = talk[1] / talk[0], h = ratio < 1 ? 0.3 : ratio < 1.3 ? 0.44 : 0.54, w = h / ratio, g = new THREE.Group();
+  const meshes = Object.entries({ talk, rest }).map(([name, [pw, ph]]) => {
+    const c = document.createElement('canvas'), k = (ratio < 1 ? 512 : 1024) / talk[1]; c.width = Math.round(pw * k); c.height = Math.round(ph * k);
+    const tex = new THREE.CanvasTexture(c); tex.anisotropy = maxAniso;
+    const im = new Image(); im.onload = () => { c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); tex.needsUpdate = true; };
+    im.src = picture(id, name);
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry((pw / talk[1]) * h, (ph / talk[1]) * h), new THREE.MeshBasicMaterial({ map: tex, transparent: true, toneMapped: false, depthTest: false }));
+    mesh.position.y = ((ph / talk[1]) * h) / 2; mesh.renderOrder = 5; mesh.visible = name === pose; g.add(mesh);
+    return [name, mesh];
+  });
   g.position.set(0.5 - w * 0.4, -0.31, 0.2);
   const feet = new THREE.Object3D(); feet.position.copy(g.position);
-  return { g, feet, w, home: g.position.x };
+  return { g, feet, w, home: g.position.x, show: (p) => meshes.forEach(([name, m]) => { m.visible = name === p; }) };
 }
 function buildScene(group, i, maxAniso) {
   const m = MOTIFS[i], motif = buildMotif(m.id), mascot = buildMascot(m.mascot, maxAniso);
@@ -167,6 +210,8 @@ function preferCentre(ctrl) {
 }
 
 /* ---------- camera ---------- */
+// targets.mind holds the six motifs twice: on a dark background, then on a light one.
+const BACKGROUNDS = 2;
 let mind = null;
 const raw = navigator.mediaDevices?.getUserMedia?.bind(navigator.mediaDevices);
 let camError = null;
@@ -188,10 +233,10 @@ async function startCamera() {
     renderer.setPixelRatio(Math.min(2, devicePixelRatio));
     renderer.outputEncoding = THREE.LinearEncoding; THREE.ColorManagement.enabled = false;
     const an = renderer.capabilities.getMaxAnisotropy();
-    scenes = MOTIFS.map((m, i) => {
-      const a = mind.addAnchor(i), s = buildScene(a.group, i, an);
-      a.onTargetFound = () => { const now = performance.now(); if (current !== i || now - s.lostAt > 1500) s.t0 = now; tracking = true; $('docked').hidden = true; openBubble(i); };
-      a.onTargetLost = () => { s.lostAt = performance.now(); if (current === i) { tracking = false; dock(); } };
+    scenes = Array.from({ length: MOTIFS.length * BACKGROUNDS }, (_, target) => {
+      const i = target % MOTIFS.length, a = mind.addAnchor(target), s = buildScene(a.group, i, an);
+      a.onTargetFound = () => { const now = performance.now(); if (current !== i || now - s.lostAt > 1500) s.t0 = now; active = target; tracking = true; $('docked').hidden = true; openBubble(i); };
+      a.onTargetLost = () => { s.lostAt = performance.now(); if (active === target && current === i) { tracking = false; dock(); } };
       return s;
     });
     await mind.start();
@@ -200,9 +245,9 @@ async function startCamera() {
     $('start').hidden = true; $('hud').hidden = false; $('hint').hidden = false; $('frame').hidden = false;
     const v = new THREE.Vector3();
     renderer.setAnimationLoop((now) => {
-      scenes.forEach((s, i) => { s.turn.visible = i === current; });
+      scenes.forEach((s, i) => { s.turn.visible = i === active; });
       if (tracking && current >= 0) {
-        const s = scenes[current]; animate(s, now);
+        const s = scenes[active]; animate(s, now);
         keepUpright(s); keepInView(s, camera); s.mascot.feet.getWorldPosition(v); v.project(camera);
         if (!$('bubble').hidden) placeBubble((v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight);
       }
@@ -220,12 +265,13 @@ async function startCamera() {
 /* ---------- without a camera ---------- */
 $('grid').innerHTML = MOTIFS.map((m, i) => {
   const s = SHAPES[m.id], d = s.polys.map((p) => 'M' + p.pts.map((q) => q.join(' ')).join('L') + 'Z').join('');
-  return `<button data-i="${i}"><svg viewBox="0 0 1 ${s.ratio}" aria-hidden="true"><path d="${d}" fill="#fecd03" fill-rule="evenodd" stroke="#231f20" stroke-width=".05" paint-order="stroke"/></svg>${m.motif.replace('&', '&amp;')}<small>${m.state}</small></button>`;
+  return `<button data-i="${i}"><svg viewBox="0 0 1 ${s.ratio}" aria-hidden="true"><path d="${d}" fill="#fecd03" fill-rule="evenodd"/></svg>${m.motif.replace('&', '&amp;')}<small>${m.state}</small></button>`;
 }).join('');
 $('grid').onclick = (e) => { const b = e.target.closest('button'); if (b) { openBubble(+b.dataset.i); dock(); } };
 $('browse').onclick = () => { $('start').hidden = true; $('gallery').hidden = false; };
 $('back').onclick = () => { closeBubble(); $('gallery').hidden = true; $('start').hidden = false; };
-$('close').onclick = closeBubble;
+$('close').onclick = (e) => { e.stopPropagation(); closeBubble(); };
+$('bubble').onclick = finishTyping; // tap to read it all at once
 $('go').onclick = startCamera;
 $('lang').onclick = () => { lang = lang === 'en' ? 'ms' : 'en'; paint(); if (current >= 0 && !tracking) dock(); };
 paint();
