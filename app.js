@@ -1,0 +1,231 @@
+import * as THREE from 'three';
+import { MOTIFS, MASCOTS } from './content.js';
+import { SHAPES } from './motif-shapes.js';
+
+const $ = (id) => document.getElementById(id);
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const T = {
+  en: { title: 'Meet the motifs', intro: 'Point your camera at a motif on the poster. A mascot will pop out and tell you about it.',
+    go: 'Open camera', opening: 'Getting ready…', browse: 'See the motifs without a camera', pick: 'Pick a motif', back: 'Back', close: 'Close',
+    hint: 'Point at one motif on the poster', next: 'Now try another motif', all: 'You found all 6 motifs!', hi: (n) => `Hi, I’m ${n}!`, found: (n) => `${n} of 6 found`,
+    denied: 'The camera is blocked. Allow camera access for this page in your browser settings, then try again.',
+    none: 'No camera was found on this device. Open this page on your phone instead.',
+    unsupported: 'This app can’t open the camera. Open this page in Safari or Chrome.',
+    failed: 'The camera view could not start. Reload the page and try again.' },
+  ms: { title: 'Jumpa motif kami', intro: 'Halakan kamera pada motif di poster. Maskot akan muncul dan bercerita tentangnya.',
+    go: 'Buka kamera', opening: 'Sedang bersedia…', browse: 'Lihat motif tanpa kamera', pick: 'Pilih motif', back: 'Kembali', close: 'Tutup',
+    hint: 'Halakan pada satu motif di poster', next: 'Sekarang cuba motif lain', all: 'Anda dah jumpa semua 6 motif!', hi: (n) => `Hai, saya ${n}!`, found: (n) => `${n} daripada 6 dijumpai`,
+    denied: 'Kamera disekat. Benarkan akses kamera untuk laman ini dalam tetapan pelayar, kemudian cuba lagi.',
+    none: 'Tiada kamera pada peranti ini. Buka laman ini di telefon anda.',
+    unsupported: 'Aplikasi ini tak boleh buka kamera. Buka laman ini di Safari atau Chrome.',
+    failed: 'Paparan kamera gagal dimulakan. Muat semula laman ini dan cuba lagi.' },
+};
+let lang = 'en', problem = '', current = -1, tracking = false, scenes = [], camera = null, running = false;
+const seen = new Set();
+const t = (k, ...a) => (typeof T[lang][k] === 'function' ? T[lang][k](...a) : T[lang][k]);
+
+/* ---------- text and panels ---------- */
+function paint() {
+  document.documentElement.lang = lang;
+  document.querySelectorAll('[data-t]').forEach((e) => { e.textContent = t(e.dataset.t); });
+  $('lang').textContent = lang === 'en' ? 'BM' : 'EN';
+  $('lang').setAttribute('aria-label', lang === 'en' ? 'Tukar ke Bahasa Melayu' : 'Switch to English');
+  $('close').setAttribute('aria-label', t('close'));
+  $('problem').hidden = !problem; $('problem').textContent = problem ? t(problem) : '';
+  $('found').innerHTML = MOTIFS.map((m) => `<i class="${seen.has(m.id) ? 'on' : ''}"></i>`).join('');
+  $('found').append(' ' + t('found', seen.size));
+  $('hint').textContent = seen.size === 6 ? t('all') : seen.size ? t('next') : t('hint');
+  if (current >= 0) fillBubble();
+}
+function fillBubble() {
+  const m = MOTIFS[current], b = $('bubble');
+  b.querySelector('.hi').textContent = t('hi', MASCOTS[m.mascot].name);
+  b.querySelector('h2').textContent = m.motif;
+  b.querySelector('.state').textContent = m.state;
+  b.querySelector('.desc').textContent = m[lang];
+}
+function openBubble(i) {
+  const b = $('bubble');
+  if (i !== current || b.hidden) { b.classList.remove('pop'); void b.offsetWidth; b.classList.add('pop'); }
+  current = i; b.hidden = false; seen.add(MOTIFS[i].id); paint();
+  $('hint').hidden = true; $('frame').hidden = true;
+}
+function closeBubble() {
+  current = -1; $('bubble').hidden = true; $('docked').hidden = true;
+  if (running) { $('hint').hidden = false; $('frame').hidden = false; }
+}
+/* Keep the story readable when the hand moves away from the motif: park both at the bottom. */
+function dock() {
+  const d = $('docked'), m = MOTIFS[current], { ratio } = MASCOTS[m.mascot];
+  const h = Math.min(170, innerWidth * 0.36 * ratio), w = h / ratio, top = innerHeight - $('bubble').offsetHeight - 16;
+  d.src = `img/char_${m.mascot}.svg`; d.style.height = h + 'px'; d.style.top = top - h - 6 + 'px'; d.hidden = false;
+  placeBubble(innerWidth - 28 - w / 2, top - 14);
+}
+/* The mascot stands on its bubble: (x, y) is where its feet are on the screen. */
+function placeBubble(x, y) {
+  const b = $('bubble'), w = b.offsetWidth, h = b.offsetHeight, pad = 12;
+  const left = Math.max(pad, Math.min(innerWidth - w - pad, x - w * 0.7));
+  const top = Math.max(8, Math.min(innerHeight - h - 16, Math.max(150, y + 14)));
+  b.style.translate = `${left}px ${top}px`;
+  b.style.setProperty('--tx', Math.max(34, Math.min(w - 34, x - left)) + 'px');
+}
+
+/* ---------- 3D content ---------- */
+const flat = (color, extra) => new THREE.MeshBasicMaterial({ color, toneMapped: false, ...extra });
+const ease = (x) => { x = Math.min(1, Math.max(0, x)); const c = 1.9; return 1 + (c + 1) * (x - 1) ** 3 + c * (x - 1) ** 2; };
+
+function buildMotif(id) {
+  const s = SHAPES[id], solid = s.polys.filter((p) => !p.hole), holes = s.polys.filter((p) => p.hole);
+  const pt = ([x, y]) => new THREE.Vector2((x - 0.5) * s.w, (s.ratio / 2 - y) * s.w);
+  const inside = (p, poly) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [a, b] = poly[i], [d, e] = poly[j]; if ((b > p[1]) !== (e > p[1]) && p[0] < ((d - a) * (p[1] - b)) / (e - b) + a) c = !c; } return c; };
+  const mid = (p) => [p.reduce((a, q) => a + q[0], 0) / p.length, p.reduce((a, q) => a + q[1], 0) / p.length];
+  const shapes = solid.map((p) => {
+    const sh = new THREE.Shape(p.pts.map(pt));
+    holes.filter((h) => inside(mid(h.pts), p.pts)).forEach((h) => sh.holes.push(new THREE.Path(h.pts.map(pt))));
+    return sh;
+  });
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.ExtrudeGeometry(shapes, { depth: 0.07, bevelEnabled: false }), [flat(0xfecd03), flat(0x231f20)]);
+  const shadow = new THREE.Mesh(new THREE.ShapeGeometry(shapes), flat(0x101a52, { transparent: true, opacity: 0.75 }));
+  shadow.position.z = 0.004; g.add(shadow, body); g.position.y = s.cy;
+  return { g, body, shadow };
+}
+function buildMascot(id, maxAniso) {
+  const { ratio } = MASCOTS[id], h = ratio < 1 ? 0.3 : ratio < 1.3 ? 0.44 : 0.54, w = h / ratio, g = new THREE.Group();
+  const c = document.createElement('canvas'); c.height = ratio < 1 ? 512 : 1024; c.width = Math.round(c.height / ratio);
+  const tex = new THREE.CanvasTexture(c); tex.anisotropy = maxAniso;
+  const im = new Image(); im.onload = () => { c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); tex.needsUpdate = true; };
+  im.src = `img/char_${id}.svg`;
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true, toneMapped: false, depthTest: false }));
+  mesh.position.y = h / 2; mesh.renderOrder = 5; g.add(mesh);
+  g.position.set(0.5 - w * 0.4, -0.31, 0.2);
+  const feet = new THREE.Object3D(); feet.position.copy(g.position);
+  return { g, feet, w, home: g.position.x };
+}
+function buildScene(group, i, maxAniso) {
+  const m = MOTIFS[i], motif = buildMotif(m.id), mascot = buildMascot(m.mascot, maxAniso);
+  // "turn" spins everything around the middle of the motif; see keepUpright.
+  const cy = SHAPES[m.id].cy, turn = new THREE.Group(), inner = new THREE.Group();
+  turn.position.y = cy; inner.position.y = -cy; inner.add(motif.g, mascot.g, mascot.feet); turn.add(inner); group.add(turn);
+  return { group, turn, motif, mascot, t0: 0, lostAt: -1e9 };
+}
+/* Some motifs look the same upside down, so the tracker can lock on the wrong way up.
+   Always stand the mascot upright for the person holding the phone. */
+function keepUpright(s) {
+  const e = s.group.matrix.elements, up = e[5] / Math.hypot(e[4], e[5], e[6]), flipped = s.turn.rotation.z !== 0;
+  if (flipped ? up > 0.3 : up < -0.3) s.turn.rotation.z = flipped ? 0 : Math.PI;
+}
+/* When a motif fills the screen, its mascot would stand outside the picture: slide it back in. */
+const a = new THREE.Vector3(), b = new THREE.Vector3();
+function keepInView(s, camera) {
+  const { g, feet, w, home } = s.mascot;
+  s.group.updateMatrixWorld(true);
+  a.set(home, g.position.y, g.position.z).applyMatrix4(s.turn.children[0].matrixWorld).project(camera);
+  b.set(home + w / 2, g.position.y, g.position.z).applyMatrix4(s.turn.children[0].matrixWorld).project(camera);
+  const half = Math.max(0.01, b.x - a.x), over = Math.max(0, a.x + half - 0.97);
+  g.position.x = feet.position.x = home - Math.min(home + 0.3, (over / half) * (w / 2));
+  s.group.updateMatrixWorld(true);
+}
+function animate(s, now) {
+  const e = (now - s.t0) / 1000, sway = calm ? 0 : 1;
+  s.motif.body.position.z = 0.16 * ease(e / 0.6) + sway * 0.012 * Math.sin(e * 2);
+  s.motif.body.rotation.y = sway * 0.22 * Math.sin(e * 1.3) * Math.min(1, e);
+  s.motif.body.rotation.x = sway * -0.08 * Math.min(1, e);
+  const p = ease((e - 0.25) / 0.5);
+  s.mascot.g.scale.setScalar(Math.max(0.001, p));
+  s.mascot.g.rotation.z = sway * (0.05 * Math.sin(e * 3.1) + 0.5 * (1 - Math.min(1, Math.max(0, (e - 0.25) / 0.5))));
+}
+
+/* ---------- which motif is the person pointing at? ----------
+   Neighbouring cards are often in view too, so the tracker may pick one near the edge.
+   Take the motif in the middle of the screen, and let go of it once it leaves the middle. */
+const MOTIF_Y = 0.387; // how far down the card the motif sits
+function preferCentre(ctrl) {
+  const skip = [], tried = [];
+  const where = (m, i) => {               // motif centre on screen, -1..1 on both axes
+    const K = ctrl.projectionTransform, [w, h] = ctrl.markerDimensions[i];
+    const p = m.map((r) => (r[0] * w) / 2 + r[1] * h * MOTIF_Y + r[3]);
+    const x = (K[0][0] * p[0] + K[0][1] * p[1] + K[0][2] * p[2]) / p[2], y = (K[1][1] * p[1] + K[1][2] * p[2]) / p[2];
+    const s = Math.max(innerWidth / ctrl.inputWidth, innerHeight / ctrl.inputHeight);
+    return [Math.abs(((x - ctrl.inputWidth / 2) * s) / (innerWidth / 2)), Math.abs(((y - ctrl.inputHeight / 2) * s) / (innerHeight / 2))];
+  };
+  const find = ctrl._detectAndMatch.bind(ctrl), follow = ctrl._trackAndUpdate.bind(ctrl);
+  ctrl._detectAndMatch = async (input, ids) => {
+    const now = performance.now(), hit = await find(input, ids.filter((i) => !(skip[i] > now))), i = hit.targetIndex;
+    if (i < 0) return hit;
+    const [x, y] = where(hit.modelViewTransform, i);
+    const off = x > 0.8 || y > 0.6, unsure = Math.max(x, y) > 0.35 && !(now - tried[i] < 1500);
+    if (off || unsure) { skip[i] = now + (off ? 600 : 350); tried[i] = off ? 0 : now; return { targetIndex: -1, modelViewTransform: null }; }
+    return hit;
+  };
+  ctrl._trackAndUpdate = async (input, last, i) => {
+    const m = await follow(input, last, i); if (!m) return m;
+    const [x, y] = where(m, i);
+    if (x > 1.05 || y > 0.75) { skip[i] = performance.now() + 600; return null; }
+    return m;
+  };
+}
+
+/* ---------- camera ---------- */
+let mind = null;
+const raw = navigator.mediaDevices?.getUserMedia?.bind(navigator.mediaDevices);
+let camError = null;
+async function startCamera() {
+  problem = '';
+  if (!raw) { problem = 'unsupported'; paint(); return; }
+  $('go').disabled = true; $('go').textContent = t('opening');
+  camError = null;
+  // The tracker asks for any camera size; ask for one sharp enough to read motifs from arm's length.
+  navigator.mediaDevices.getUserMedia = async (c) => {
+    try { return await raw({ audio: false, video: { ...c.video, width: { ideal: 960 }, height: { ideal: 720 } } }); }
+    catch (err) { camError = err; throw err; }
+  };
+  try {
+    const { MindARThree } = await import('./vendor/mindar-image-three.prod.js');
+    mind = new MindARThree({ container: $('ar'), imageTargetSrc: new URL('./targets.mind', location.href).href, maxTrack: 1,
+      uiLoading: 'no', uiScanning: 'no', uiError: 'no', filterMinCF: 0.0005, filterBeta: 0.01, warmupTolerance: 3, missTolerance: 8 });
+    const { renderer, scene } = mind; camera = mind.camera;
+    renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+    renderer.outputEncoding = THREE.LinearEncoding; THREE.ColorManagement.enabled = false;
+    const an = renderer.capabilities.getMaxAnisotropy();
+    scenes = MOTIFS.map((m, i) => {
+      const a = mind.addAnchor(i), s = buildScene(a.group, i, an);
+      a.onTargetFound = () => { const now = performance.now(); if (current !== i || now - s.lostAt > 1500) s.t0 = now; tracking = true; $('docked').hidden = true; openBubble(i); };
+      a.onTargetLost = () => { s.lostAt = performance.now(); if (current === i) { tracking = false; dock(); } };
+      return s;
+    });
+    await mind.start();
+    preferCentre(mind.controller);
+    running = true;
+    $('start').hidden = true; $('hud').hidden = false; $('hint').hidden = false; $('frame').hidden = false;
+    const v = new THREE.Vector3();
+    renderer.setAnimationLoop((now) => {
+      scenes.forEach((s, i) => { s.turn.visible = i === current; });
+      if (tracking && current >= 0) {
+        const s = scenes[current]; animate(s, now);
+        keepUpright(s); keepInView(s, camera); s.mascot.feet.getWorldPosition(v); v.project(camera);
+        if (!$('bubble').hidden) placeBubble((v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight);
+      }
+      renderer.render(scene, camera);
+    });
+    addEventListener('resize', () => { if (!tracking && current >= 0) dock(); });
+  } catch (err) {
+    console.error('AR start failed', err, camError);
+    const n = camError?.name;
+    problem = n === 'NotAllowedError' || n === 'SecurityError' ? 'denied' : n === 'NotFoundError' || n === 'OverconstrainedError' ? 'none' : 'failed';
+    $('ar').replaceChildren(); if (mind) mind.video = null; mind = null; // stops MindAR's own resize handler
+  } finally { $('go').disabled = false; paint(); }
+}
+
+/* ---------- without a camera ---------- */
+$('grid').innerHTML = MOTIFS.map((m, i) => {
+  const s = SHAPES[m.id], d = s.polys.map((p) => 'M' + p.pts.map((q) => q.join(' ')).join('L') + 'Z').join('');
+  return `<button data-i="${i}"><svg viewBox="0 0 1 ${s.ratio}" aria-hidden="true"><path d="${d}" fill="#fecd03" fill-rule="evenodd" stroke="#231f20" stroke-width=".05" paint-order="stroke"/></svg>${m.motif.replace('&', '&amp;')}<small>${m.state}</small></button>`;
+}).join('');
+$('grid').onclick = (e) => { const b = e.target.closest('button'); if (b) { openBubble(+b.dataset.i); dock(); } };
+$('browse').onclick = () => { $('start').hidden = true; $('gallery').hidden = false; };
+$('back').onclick = () => { closeBubble(); $('gallery').hidden = true; $('start').hidden = false; };
+$('close').onclick = closeBubble;
+$('go').onclick = startCamera;
+$('lang').onclick = () => { lang = lang === 'en' ? 'ms' : 'en'; paint(); if (current >= 0 && !tracking) dock(); };
+paint();

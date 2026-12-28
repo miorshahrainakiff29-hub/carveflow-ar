@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CarveFlow AR</title>
+<meta name="claude:search" content="CarveFlow AR is the camera page for the CarveFlow A3 poster. Point the phone at one of six Malaysian heritage motifs and a carving-tool mascot pops out with a speech bubble about it. Blue, yellow and red game look, in English and Bahasa Melayu.">
+<meta name="theme-color" content="#263a95">
+<link rel="icon" href="img/icon.png">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js","three/addons/":"./vendor/addons/"}}</script>
+</head>
+<body>
+<div id="ar" aria-hidden="true"></div>
+
+<main id="start">
+  <div class="logo"><img src="img/logo_word.svg" alt="CarveFlow"><img src="img/logo_motif.svg" alt=""></div>
+  <h1 data-t="title">Meet the motifs</h1>
+  <p data-t="intro">Point your camera at a motif on the poster. A mascot will pop out and tell you about it.</p>
+  <div class="crew" aria-hidden="true"><img src="img/char_leper.svg" alt=""><img src="img/char_kuyu.svg" alt=""><img src="img/char_wati.svg" alt=""></div>
+  <div class="panel">
+    <p id="problem" role="alert" hidden></p>
+    <button id="go" class="primary" data-t="go">Open camera</button>
+    <button id="browse" class="plain" data-t="browse">See the motifs without a camera</button>
+  </div>
+</main>
+
+<div id="hud" hidden>
+  <div class="logo"><img src="img/logo_word.svg" alt="CarveFlow"><img src="img/logo_motif.svg" alt=""></div>
+  <div id="found" role="status"></div>
+</div>
+<div id="frame" hidden><i></i><i></i><i></i><i></i></div>
+<p id="hint" hidden></p>
+
+<section id="gallery" hidden>
+  <h2 data-t="pick">Pick a motif</h2>
+  <div id="grid"></div>
+  <button id="back" class="plain" data-t="back">Back</button>
+</section>
+
+<section id="bubble" hidden aria-live="polite">
+  <button id="close" aria-label="Close">×</button>
+  <p class="hi"></p><h2></h2><p class="state"></p><p class="desc"></p>
+  <b class="tail"></b>
+</section>
+<img id="docked" alt="" hidden>
+<button id="lang" aria-label="Tukar ke Bahasa Melayu">BM</button>
+<script type="module" src="app.js"></script>
+</body>
+</html>
