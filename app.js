@@ -151,7 +151,7 @@ function buildScene(group, i, maxAniso) {
   // "turn" spins everything around the middle of the motif; see keepUpright.
   const cy = SHAPES[m.id].cy, turn = new THREE.Group(), inner = new THREE.Group();
   turn.position.y = cy; inner.position.y = -cy; inner.add(motif.g, mascot.g, mascot.feet); turn.add(inner); group.add(turn);
-  return { group, turn, motif, mascot, t0: 0, lostAt: -1e9, raw: null, shown: new THREE.Matrix4(), q: new THREE.Quaternion() };
+  return { group, turn, motif, mascot, t0: 0, lostAt: -1e9, raw: null, shown: new THREE.Matrix4(), q: new THREE.Quaternion(), normal: new THREE.Vector3() };
 }
 /* Some motifs look the same upside down, so the tracker can lock on the wrong way up.
    Always stand the mascot upright for the person holding the phone. */
@@ -251,23 +251,24 @@ function focusOn(target) {
   if (group) setGroup(false);
   active = target; tracking = true; $('docked').hidden = true; openBubble(i);
 }
-/* Small motifs give a shaky angle each, but they all lie on the same flat poster: use the angle most of them agree on. */
-const half = new THREE.Quaternion(0, 0, 1, 0), poster = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3();
-let angled = false;
+/* Small motifs give a shaky tilt each, but they all lie on the same flat poster: use the tilt most of them
+   agree on. Each card keeps its own turn within the poster, because the cards are not all printed straight. */
+const facing = new THREE.Vector3(), P = new THREE.Vector3(), S = new THREE.Vector3(), Q = new THREE.Quaternion();
+let faced = false;
 function sharePlane() {
   const on = [...out.keys()].map((k) => scenes[k]);
   on.forEach((s) => {
-    if (!s.raw || !s.shown.equals(s.group.matrix)) { s.raw = (s.raw || new THREE.Matrix4()).copy(s.group.matrix); }
+    if (!s.raw || !s.shown.equals(s.group.matrix)) s.raw = (s.raw || new THREE.Matrix4()).copy(s.group.matrix);
     s.group.matrix.copy(s.raw); keepUpright(s);
-    s.raw.decompose(P, s.q, S); if (s.turn.rotation.z) s.q.multiply(half);
+    s.raw.decompose(P, s.q, S); s.normal.set(0, 0, 1).applyQuaternion(s.q);
   });
-  if (on.length < 3) { angled = false; on.forEach((s) => s.shown.copy(s.group.matrix)); return; }
-  const apart = (s) => on.reduce((sum, o) => sum + s.q.angleTo(o.q), 0);
-  const best = on.reduce((m, s) => (apart(s) < apart(m) ? s : m));
-  if (angled) poster.slerp(best.q, 0.15); else poster.copy(best.q);
-  angled = true;
+  if (on.length < 3) { faced = false; on.forEach((s) => s.shown.copy(s.group.matrix)); return; }
+  const apart = (s) => on.reduce((sum, o) => sum + s.normal.angleTo(o.normal), 0);
+  const best = on.reduce((m, s) => (apart(s) < apart(m) ? s : m)).normal;
+  if (faced) facing.lerp(best, 0.15).normalize(); else facing.copy(best);
+  faced = true;
   on.forEach((s) => {
-    s.raw.decompose(P, s.q, S); s.q.copy(poster); if (s.turn.rotation.z) s.q.multiply(half);
+    s.raw.decompose(P, s.q, S); s.q.premultiply(Q.setFromUnitVectors(s.normal, facing));
     s.group.matrix.compose(P, s.q, S); s.shown.copy(s.group.matrix);
   });
 }
@@ -333,7 +334,7 @@ async function startCamera() {
     const v = new THREE.Vector3();
     renderer.setAnimationLoop((now) => {
       direct(now);
-      if (group) sharePlane(); else angled = false;
+      if (group) sharePlane(); else faced = false;
       scenes.forEach((s, i) => {
         s.turn.visible = group ? out.has(i) && motifOf(i) !== current : // the one telling its story stands by its bubble
           tracking && i === active;
