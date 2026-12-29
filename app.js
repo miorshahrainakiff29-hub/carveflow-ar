@@ -7,20 +7,20 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const T = {
   en: { title: 'Meet the motifs', intro: 'Point your camera at a motif on the poster. A mascot will pop out and tell you about it.',
     go: 'Open camera', opening: 'Getting ready…', browse: 'See the motifs without a camera', pick: 'Pick a motif', back: 'Back', close: 'Close',
-    hint: 'Point at one motif on the poster', next: 'Now try another motif', all: 'You found all 6 motifs!', hi: (n) => `Hi, I’m ${n}!`, found: (n) => `${n} of 6 found`,
+    hint: 'Point at one motif on the poster', next: 'Now try another motif', group: 'Tap a mascot or move closer to hear its story', all: 'You found all 6 motifs!', hi: (n) => `Hi, I’m ${n}!`, me: (n) => `I’m ${n}!`, found: (n) => `${n} of 6 found`,
     denied: 'The camera is blocked. Allow camera access for this page in your browser settings, then try again.',
     none: 'No camera was found on this device. Open this page on your phone instead.',
     unsupported: 'This app can’t open the camera. Open this page in Safari or Chrome.',
     failed: 'The camera view could not start. Reload the page and try again.' },
   ms: { title: 'Jumpa motif kami', intro: 'Halakan kamera pada motif di poster. Maskot akan muncul dan bercerita tentangnya.',
     go: 'Buka kamera', opening: 'Sedang bersedia…', browse: 'Lihat motif tanpa kamera', pick: 'Pilih motif', back: 'Kembali', close: 'Tutup',
-    hint: 'Halakan pada satu motif di poster', next: 'Sekarang cuba motif lain', all: 'Anda dah jumpa semua 6 motif!', hi: (n) => `Hai, saya ${n}!`, found: (n) => `${n} daripada 6 dijumpai`,
+    hint: 'Halakan pada satu motif di poster', next: 'Sekarang cuba motif lain', group: 'Tekan maskot atau dekatkan kamera untuk dengar ceritanya', all: 'Anda dah jumpa semua 6 motif!', hi: (n) => `Hai, saya ${n}!`, me: (n) => `Saya ${n}!`, found: (n) => `${n} daripada 6 dijumpai`,
     denied: 'Kamera disekat. Benarkan akses kamera untuk laman ini dalam tetapan pelayar, kemudian cuba lagi.',
     none: 'Tiada kamera pada peranti ini. Buka laman ini di telefon anda.',
     unsupported: 'Aplikasi ini tak boleh buka kamera. Buka laman ini di Safari atau Chrome.',
     failed: 'Paparan kamera gagal dimulakan. Muat semula laman ini dan cuba lagi.' },
 };
-let lang = 'en', problem = '', current = -1, active = -1, tracking = false, scenes = [], camera = null, running = false;
+let lang = 'en', problem = '', current = -1, active = -1, tracking = false, scenes = [], camera = null, running = false, group = false;
 const seen = new Set();
 const t = (k, ...a) => (typeof T[lang][k] === 'function' ? T[lang][k](...a) : T[lang][k]);
 
@@ -34,7 +34,8 @@ function paint() {
   $('problem').hidden = !problem; $('problem').textContent = problem ? t(problem) : '';
   $('found').innerHTML = MOTIFS.map((m) => `<i class="${seen.has(m.id) ? 'on' : ''}"></i>`).join('');
   $('found').append(' ' + t('found', seen.size));
-  $('hint').textContent = seen.size === 6 ? t('all') : seen.size ? t('next') : t('hint');
+  $('hint').textContent = group ? t('group') : seen.size === 6 ? t('all') : seen.size ? t('next') : t('hint');
+  [...$('tags').children].forEach((e, i) => { e.textContent = t('me', MASCOTS[MOTIFS[i].mascot].name); });
   if (current >= 0) fillBubble();
 }
 function fillBubble() {
@@ -85,7 +86,7 @@ function openBubble(i) {
 }
 function closeBubble() {
   clearTimeout(typer); current = -1; $('bubble').hidden = true; $('docked').hidden = true;
-  if (running) { $('hint').hidden = false; $('frame').hidden = false; }
+  if (running) { $('hint').hidden = false; $('frame').hidden = group; }
 }
 /* Keep the story readable when the hand moves away from the motif: park both at the bottom. */
 function dock() {
@@ -150,7 +151,7 @@ function buildScene(group, i, maxAniso) {
   // "turn" spins everything around the middle of the motif; see keepUpright.
   const cy = SHAPES[m.id].cy, turn = new THREE.Group(), inner = new THREE.Group();
   turn.position.y = cy; inner.position.y = -cy; inner.add(motif.g, mascot.g, mascot.feet); turn.add(inner); group.add(turn);
-  return { group, turn, motif, mascot, t0: 0, lostAt: -1e9 };
+  return { group, turn, motif, mascot, t0: 0, lostAt: -1e9, raw: null, shown: new THREE.Matrix4(), q: new THREE.Quaternion() };
 }
 /* Some motifs look the same upside down, so the tracker can lock on the wrong way up.
    Always stand the mascot upright for the person holding the phone. */
@@ -175,38 +176,124 @@ function animate(s, now) {
   s.motif.body.rotation.y = sway * 0.22 * Math.sin(e * 1.3) * Math.min(1, e);
   s.motif.body.rotation.x = sway * -0.08 * Math.min(1, e);
   const p = ease((e - 0.25) / 0.5);
-  s.mascot.g.scale.setScalar(Math.max(0.001, p));
+  s.mascot.g.scale.setScalar(Math.max(0.001, p) * (group ? 1.45 : 1)); // bigger when they are far away
   s.mascot.g.rotation.z = sway * (0.05 * Math.sin(e * 3.1) + 0.5 * (1 - Math.min(1, Math.max(0, (e - 0.25) / 0.5))));
 }
 
-/* ---------- which motif is the person pointing at? ----------
-   Neighbouring cards are often in view too, so the tracker may pick one near the edge.
-   Take the motif in the middle of the screen, and let go of it once it leaves the middle. */
+/* ---------- which motifs is the person looking at? ----------
+   Close up, neighbouring cards are often in view too, so follow only the motif in the middle of the
+   screen ("focus") and let go of it once it leaves the middle. From further back, where three cards fit
+   across the screen, follow all six at once. */
 const MOTIF_Y = 0.387; // how far down the card the motif sits
-function preferCentre(ctrl) {
-  const skip = [], tried = [];
-  const where = (m, i) => {               // motif centre on screen, -1..1 on both axes
+const NEAR = 0.45, FAR = 0.39; // card width as a share of the screen: focus above NEAR, all six below FAR
+const view = { focus: -1 };
+const motifOf = (target) => target % MOTIFS.length;
+function followMotifs(ctrl) {
+  const skip = [], tried = [], seenAt = [], middle = [], N = MOTIFS.length;
+  let pace = 0, turn = 0;
+  const focus = (i) => { view.focus = i; ctrl.maxTrack = i < 0 ? N : 1; };
+  const where = (m, i) => {               // motif centre on screen, -1..1 on both axes, and card width
     const K = ctrl.projectionTransform, [w, h] = ctrl.markerDimensions[i];
-    const p = m.map((r) => (r[0] * w) / 2 + r[1] * h * MOTIF_Y + r[3]);
-    const x = (K[0][0] * p[0] + K[0][1] * p[1] + K[0][2] * p[2]) / p[2], y = (K[1][1] * p[1] + K[1][2] * p[2]) / p[2];
-    const s = Math.max(innerWidth / ctrl.inputWidth, innerHeight / ctrl.inputHeight);
-    return [Math.abs(((x - ctrl.inputWidth / 2) * s) / (innerWidth / 2)), Math.abs(((y - ctrl.inputHeight / 2) * s) / (innerHeight / 2))];
+    const at = (u, v) => { const p = m.map((r) => r[0] * w * u + r[1] * h * v + r[3]); return [(K[0][0] * p[0] + K[0][1] * p[1] + K[0][2] * p[2]) / p[2], (K[1][1] * p[1] + K[1][2] * p[2]) / p[2]]; };
+    const far = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]), s = Math.max(innerWidth / ctrl.inputWidth, innerHeight / ctrl.inputHeight), [x, y] = at(0.5, MOTIF_Y);
+    // Seen from the side a card gets narrower but not shorter, so take the larger of the two.
+    const size = (Math.max(far(at(0, 0.5), at(1, 0.5)), (far(at(0.5, 0), at(0.5, 1)) * w) / h) * s) / Math.min(innerWidth, innerHeight);
+    return [Math.abs(((x - ctrl.inputWidth / 2) * s) / (innerWidth / 2)), Math.abs(((y - ctrl.inputHeight / 2) * s) / (innerHeight / 2)), size];
   };
-  const find = ctrl._detectAndMatch.bind(ctrl), follow = ctrl._trackAndUpdate.bind(ctrl);
+  const find = ctrl._detectAndMatch.bind(ctrl), follow = ctrl._trackAndUpdate.bind(ctrl), none = { targetIndex: -1, modelViewTransform: null };
+  focus(-1);
   ctrl._detectAndMatch = async (input, ids) => {
-    const now = performance.now(), hit = await find(input, ids.filter((i) => !(skip[i] > now))), i = hit.targetIndex;
+    const now = performance.now(), on = ctrl.trackingStates.flatMap((s, i) => (s.isTracking ? [motifOf(i)] : []));
+    if (on.length > 2 && ++turn % 2) return none; // most are out already: spend the time on following them
+    // Each motif is in the target file once per background; never follow both copies.
+    const hit = await find(input, ids.filter((i) => !(skip[i] > now) && !on.includes(motifOf(i)))), i = hit.targetIndex;
     if (i < 0) return hit;
-    const [x, y] = where(hit.modelViewTransform, i);
+    const [x, y, size] = where(hit.modelViewTransform, i);
+    if (on.length || size < (NEAR + FAR) / 2) { if (x < 1 && y < 0.95) return hit; skip[i] = now + 300; return none; }
     const off = x > 0.8 || y > 0.6, unsure = Math.max(x, y) > 0.35 && !(now - tried[i] < 1500);
-    if (off || unsure) { skip[i] = now + (off ? 600 : 350); tried[i] = off ? 0 : now; return { targetIndex: -1, modelViewTransform: null }; }
+    if (off || unsure) { skip[i] = now + (off ? 600 : 350); tried[i] = off ? 0 : now; return none; }
+    focus(i);
     return hit;
   };
   ctrl._trackAndUpdate = async (input, last, i) => {
-    const m = await follow(input, last, i); if (!m) return m;
-    const [x, y] = where(m, i);
-    if (x > 1.05 || y > 0.75) { skip[i] = performance.now() + 600; return null; }
+    if (view.focus >= 0 && view.focus !== i) return null;
+    const now = performance.now(), gap = now - seenAt[i]; seenAt[i] = now;
+    if (gap < 1000) pace += (gap - pace) * 0.05;
+    // A slow phone follows half of the motifs in each picture, so the mascots do not lag behind.
+    if (view.focus < 0 && pace > 80 && (turn = (turn + 1) % 1e6) % 2) return last;
+    const m = await follow(input, last, i), [x, y, size] = m ? where(m, i) : [9, 9, 0];
+    if (view.focus === i) {
+      if (x > 1.05 || y > 0.75) { focus(-1); if (m) skip[i] = now + 600; return null; }
+      if (size < FAR) focus(-1);
+    } else if (m) {
+      // A small card is sometimes read as steeply tilted when it is not: drop it and look again.
+      if (x > 1.2 || y > 1.1 || Math.abs(m[2][2]) < 0.6) return null;
+      middle[i] = Math.hypot(x, y);
+      const nearest = ctrl.trackingStates.every((s, k) => !s.isTracking || !(middle[k] < middle[i]));
+      if (size > NEAR && x < 0.6 && y < 0.5 && nearest) focus(i);
+    }
     return m;
   };
+}
+
+/* ---------- all six at once ---------- */
+const out = new Map(); // target -> when it was found
+$('tags').innerHTML = MOTIFS.map(() => '<b hidden></b>').join('');
+function setGroup(on) {
+  group = on; if (on && tracking) { tracking = false; closeBubble(); setPose('talk'); }
+  if (!on) [...$('tags').children].forEach((e) => { e.hidden = true; });
+  if (current < 0) $('frame').hidden = on;
+  paint();
+}
+function focusOn(target) {
+  const s = scenes[target], i = motifOf(target), now = performance.now();
+  if (!group && (current !== i || now - s.lostAt > 1500)) s.t0 = now;
+  if (group) setGroup(false);
+  active = target; tracking = true; $('docked').hidden = true; openBubble(i);
+}
+/* Small motifs give a shaky angle each, but they all lie on the same flat poster: use the angle most of them agree on. */
+const half = new THREE.Quaternion(0, 0, 1, 0), poster = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3();
+let angled = false;
+function sharePlane() {
+  const on = [...out.keys()].map((k) => scenes[k]);
+  on.forEach((s) => {
+    if (!s.raw || !s.shown.equals(s.group.matrix)) { s.raw = (s.raw || new THREE.Matrix4()).copy(s.group.matrix); }
+    s.group.matrix.copy(s.raw); keepUpright(s);
+    s.raw.decompose(P, s.q, S); if (s.turn.rotation.z) s.q.multiply(half);
+  });
+  if (on.length < 3) { angled = false; on.forEach((s) => s.shown.copy(s.group.matrix)); return; }
+  const apart = (s) => on.reduce((sum, o) => sum + s.q.angleTo(o.q), 0);
+  const best = on.reduce((m, s) => (apart(s) < apart(m) ? s : m));
+  if (angled) poster.slerp(best.q, 0.15); else poster.copy(best.q);
+  angled = true;
+  on.forEach((s) => {
+    s.raw.decompose(P, s.q, S); s.q.copy(poster); if (s.turn.rotation.z) s.q.multiply(half);
+    s.group.matrix.compose(P, s.q, S); s.shown.copy(s.group.matrix);
+  });
+}
+let emptyAt = 0;
+function direct(now) { // decide between one mascot with its story and the whole group
+  if (out.size) emptyAt = now;
+  if (view.focus >= 0) { if (out.has(view.focus) && !(tracking && active === view.focus)) focusOn(view.focus); }
+  else if (!group) {
+    if (out.size > 1) setGroup(true);
+    else if (out.size && !tracking) { const [[target, at]] = out; if (current === motifOf(target) || now - at > 900) focusOn(target); }
+  } else if (now - emptyAt > 1200) setGroup(false);
+  if (group) { let more = false; out.forEach((_, i) => { const id = MOTIFS[motifOf(i)].id; if (!seen.has(id)) { seen.add(id); more = true; } }); if (more) paint(); }
+}
+function placeTags(v) {
+  [...$('tags').children].forEach((e, i) => {
+    const target = [...out.keys()].find((k) => motifOf(k) === i); e.hidden = target === undefined || i === current; if (e.hidden) return;
+    scenes[target].mascot.feet.getWorldPosition(v); v.project(camera);
+    const w = e.offsetWidth / 2 + 4, x = Math.max(w, Math.min(innerWidth - w, (v.x + 1) / 2 * innerWidth));
+    e.style.translate = `calc(${x}px - 50%) ${(1 - v.y) / 2 * innerHeight + 5}px`;
+  });
+}
+function tapGroup(e) {
+  if (!group) return;
+  const v = new THREE.Vector3(); let best = 80, pick = -1; // px
+  out.forEach((_, k) => { v.set(0, 0.2, 0); scenes[k].mascot.g.localToWorld(v); v.project(camera); const d = Math.hypot((v.x + 1) / 2 * innerWidth - e.clientX, (1 - v.y) / 2 * innerHeight - e.clientY); if (d < best) { best = d; pick = motifOf(k); } });
+  if (pick >= 0) { openBubble(pick); dock(); }
 }
 
 /* ---------- camera ---------- */
@@ -227,7 +314,7 @@ async function startCamera() {
   };
   try {
     const { MindARThree } = await import('./vendor/mindar-image-three.prod.js');
-    mind = new MindARThree({ container: $('ar'), imageTargetSrc: new URL('./targets.mind', location.href).href, maxTrack: 1,
+    mind = new MindARThree({ container: $('ar'), imageTargetSrc: new URL('./targets.mind', location.href).href, maxTrack: MOTIFS.length,
       uiLoading: 'no', uiScanning: 'no', uiError: 'no', filterMinCF: 0.0005, filterBeta: 0.01, warmupTolerance: 3, missTolerance: 8 });
     const { renderer, scene } = mind; camera = mind.camera;
     renderer.setPixelRatio(Math.min(2, devicePixelRatio));
@@ -235,17 +322,24 @@ async function startCamera() {
     const an = renderer.capabilities.getMaxAnisotropy();
     scenes = Array.from({ length: MOTIFS.length * BACKGROUNDS }, (_, target) => {
       const i = target % MOTIFS.length, a = mind.addAnchor(target), s = buildScene(a.group, i, an);
-      a.onTargetFound = () => { const now = performance.now(); if (current !== i || now - s.lostAt > 1500) s.t0 = now; active = target; tracking = true; $('docked').hidden = true; openBubble(i); };
-      a.onTargetLost = () => { s.lostAt = performance.now(); if (active === target && current === i) { tracking = false; dock(); } };
+      a.onTargetFound = () => { const now = performance.now(); if (now - s.lostAt > 1500) s.t0 = now; out.set(target, now); };
+      a.onTargetLost = () => { s.lostAt = performance.now(); out.delete(target); if (tracking && active === target) { tracking = false; dock(); } };
       return s;
     });
     await mind.start();
-    preferCentre(mind.controller);
+    followMotifs(mind.controller);
     running = true;
     $('start').hidden = true; $('hud').hidden = false; $('hint').hidden = false; $('frame').hidden = false;
     const v = new THREE.Vector3();
     renderer.setAnimationLoop((now) => {
-      scenes.forEach((s, i) => { s.turn.visible = i === active; });
+      direct(now);
+      if (group) sharePlane(); else angled = false;
+      scenes.forEach((s, i) => {
+        s.turn.visible = group ? out.has(i) && motifOf(i) !== current : // the one telling its story stands by its bubble
+          tracking && i === active;
+        if (group && s.turn.visible) { animate(s, now); keepInView(s, camera); }
+      });
+      if (group) placeTags(v);
       if (tracking && current >= 0) {
         const s = scenes[active]; animate(s, now);
         keepUpright(s); keepInView(s, camera); s.mascot.feet.getWorldPosition(v); v.project(camera);
@@ -273,5 +367,6 @@ $('back').onclick = () => { closeBubble(); $('gallery').hidden = true; $('start'
 $('close').onclick = (e) => { e.stopPropagation(); closeBubble(); };
 $('bubble').onclick = finishTyping; // tap to read it all at once
 $('go').onclick = startCamera;
+$('ar').onclick = tapGroup;
 $('lang').onclick = () => { lang = lang === 'en' ? 'ms' : 'en'; paint(); if (current >= 0 && !tracking) dock(); };
 paint();
