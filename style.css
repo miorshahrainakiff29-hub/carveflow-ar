@@ -16,9 +16,11 @@ button:focus-visible{outline:3px solid #fff;outline-offset:3px}
 #start{position:absolute;inset:0;z-index:5;background:var(--n);display:flex;flex-direction:column;align-items:center;text-align:center;padding:max(28px,5vh) 24px 0;overflow-y:auto}
 #start h1{font-size:clamp(34px,10.5vw,50px);color:var(--y);margin:26px 0 10px}
 #start>p{max-width:32ch;margin:0;font-size:17px}
-.crew{flex:1 0 130px;display:flex;align-items:flex-end;justify-content:center;gap:12px;width:100%;max-width:400px;margin-top:18px;max-height:290px;margin-top:auto}
-.crew img{height:min(30vh,50vw,240px);margin-bottom:-26px}
-.crew img:nth-child(2){height:min(26vh,42vw,205px)}
+/* All six stand together like a group photo; left, width and bottom are set per mascot in index.html. */
+.crew{flex:1 0 auto;display:flex;align-items:flex-end;justify-content:center;width:100%;padding-top:16px}
+.crew div{position:relative;width:min(100% + 28px,430px,64vh);margin:0 -14px;aspect-ratio:37/22}
+.crew img{position:absolute;height:auto}
+@media (max-height:430px){.crew{display:none}.panel{margin-top:auto}} /* phone on its side: keep the button in view */
 .panel{position:relative;width:calc(100% + 48px);max-width:560px;background:var(--y);border:5px solid var(--r);border-bottom:0;border-radius:28px 28px 0 0;padding:24px 24px max(24px,env(safe-area-inset-bottom));color:var(--n)}
 .primary{width:100%;min-height:58px;border-radius:16px;background:var(--n);color:#fff;font-size:20px}
 .primary:disabled{opacity:.65}
